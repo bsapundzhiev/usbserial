@@ -8,6 +8,8 @@
 #define DEFAULT_USB_DEV "/dev/ttyUSB0"
 #define _fileno fileno
 
+int linux_serial_terminal(int fd);
+
 #define END_TREAD() pthread_exit(NULL)
 #define SPAWN_THREAD(threadfn, params)\
     {\

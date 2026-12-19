@@ -12,6 +12,14 @@ $(EXECUTABLE): $(OBJECTS)
 
 .c.o:
 	$(CC) $(CFLAGS) $< -o $@
+
+$(OBJECTS): usbserial.h
+usbserial.o: usbserial_linux.h rbuff.h
+
+test: all
+	PYTHONDONTWRITEBYTECODE=1 python3 tests/controls.py
+
+.PHONY: all clean install test
 	
 clean:
 	rm -f $(OBJECTS) $(EXECUTABLE)

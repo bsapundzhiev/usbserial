@@ -15,6 +15,8 @@ struct serial_opt {
     int timeout;
     int max_msgs;
     int endl;
+    int dtr; /* -1: keep driver default; 0/1: explicit line state */
+    int rts;
 };
 
 typedef struct s_usbserial_ops {

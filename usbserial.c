@@ -46,7 +46,7 @@ static void sigint_handler(int sig);
 static tcflag_t parse_baudrate(int requested);
 static int serial_wait_fd(int fd, short stimeout);
 static void serial_output(void *p);
-static int serial_term_init(struct serial_opt *serial, const char* outbuf);
+static int serial_term_init(struct serial_opt *serial, const char* outbuf, int raw, int send_enter);
 static int serial_write_buf(struct serial_opt *serial, const char * buf);
 static int serial_port_read_rbuff(struct serial_opt *serial);
 
@@ -57,11 +57,11 @@ static usbserial_ops *pusbserial_ops;
 
 int main(int argc, char **argv)
 {
-    int opt;
+    int opt, raw = 0, send_enter = 0;
     char *pbuf = NULL;
     struct serial_opt serial =
 #ifdef _WIN32
-    { DEFAULT_USB_DEV, -1, B9600, DEFAULT_TIMEO, 0, 1};
+    { DEFAULT_USB_DEV, -1, B9600, DEFAULT_TIMEO, 0, 1, -1, -1};
 #else
     { .name = DEFAULT_USB_DEV,
       .handler = -1,
@@ -69,13 +69,15 @@ int main(int argc, char **argv)
       .timeout = DEFAULT_TIMEO,
       .max_msgs = 0,
       .endl = 1,
+      .dtr = -1,
+      .rts = -1,
     };
 #endif
 
-    while ((opt = getopt(argc, argv, "dwb:t:c:n")) != -1) {
+    while ((opt = getopt(argc, argv, "d:w:b:t:c:nrpD:R:")) != -1) {
         switch (opt) {
         case 'd':
-            serial.name = argv[optind];
+            serial.name = optarg;
             break;
         case 'b':
             serial.baud = parse_baudrate(atoi(optarg));
@@ -85,8 +87,8 @@ int main(int argc, char **argv)
             }
             break;
         case 'w':
-            if (strlen(argv[optind]) < MAX_BUF_LENGTH) {
-                pbuf =argv[optind];
+            if (strlen(optarg) < MAX_BUF_LENGTH) {
+                pbuf = optarg;
             } else  {
                 fprintf(stderr,"command must be less than %d chars.", MAX_BUF_LENGTH);
                 exit(EXIT_FAILURE);
@@ -101,18 +103,45 @@ int main(int argc, char **argv)
         case 'n':
             serial.endl = 0;
             break;
+        case 'r':
+            raw = 1;
+            break;
+        case 'p':
+            send_enter = 1;
+            break;
+        case 'D':
+        case 'R':
+            if (strcmp(optarg, "0") && strcmp(optarg, "1")) {
+                fprintf(stderr, "-%c requires 0 or 1\n", opt);
+                return EXIT_FAILURE;
+            }
+            if (opt == 'D') { serial.dtr = optarg[0] - '0'; }
+            else { serial.rts = optarg[0] - '0'; }
+            break;
         default: /* '?' */
             fprintf(stderr, "USB2Serial terminal %s, %s\n\n", VERSION, __DATE__);
-            fprintf(stderr, "Usage: %s [-d name] device [-b baud] rate [-t sec] timeout [-w string] write command [-c num] count lines [-n] don't add <CR>\n\n", argv[0]);
+            fprintf(stderr, "Usage: %s [-d device] [-b rate] [-t timeout] [-w command] [-c lines] [-n] [-r] [-p] [-D 0|1] [-R 0|1]\n", argv[0]);
+            fprintf(stderr, "  -n: don't append CR/LF; -D: DTR; -R: RTS (omitted: driver default)\n\n");
+            fprintf(stderr, "  -r: character-at-a-time terminal on Linux (Ctrl+] exits)\n");
+            fprintf(stderr, "  -p: send one Enter when opening the serial port\n");
             exit(EXIT_FAILURE);
         }
     }
 
-    serial_term_init(&serial, pbuf);
-    return 0;
+    if (raw && (pbuf || serial.max_msgs)) {
+        fprintf(stderr, "-r is for interactive sessions and cannot be combined with -w or -c\n");
+        return EXIT_FAILURE;
+    }
+#ifdef _WIN32
+    if (raw) {
+        fprintf(stderr, "-r requires a Linux terminal\n");
+        return EXIT_FAILURE;
+    }
+#endif
+    return serial_term_init(&serial, pbuf, raw, send_enter) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
-static int serial_term_init(struct serial_opt *serial, const char* outbuf)
+static int serial_term_init(struct serial_opt *serial, const char* outbuf, int raw, int send_enter)
 {
     struct serial_buf sb = { 0, {0} };
     pusbserial_ops = serial_initialize(serial);
@@ -127,6 +156,20 @@ static int serial_term_init(struct serial_opt *serial, const char* outbuf)
     fprintf(stderr, "**************************************************\n");
     fprintf(stderr, "* Serial open: %20s              *\n", serial->name);
     fprintf(stderr, "**************************************************\n");
+
+    if (send_enter && !pusbserial_ops->serial_port_write(serial->handler, "\r")) {
+        fprintf(stderr, "Unable to send Enter to %s\n", serial->name);
+        pusbserial_ops->serial_port_close(serial);
+        return -1;
+    }
+
+#ifndef _WIN32
+    if (raw) {
+        int result = linux_serial_terminal(serial->handler);
+        pusbserial_ops->serial_port_close(serial);
+        return result;
+    }
+#endif
 
     if (outbuf) {
         if (serial_write_buf(serial, outbuf)) {
@@ -189,6 +232,7 @@ static void serial_output(void *p)
                 break;
             }
         }
+        fflush(stdout);
     }
 
     fprintf(stderr, "\nrecv: %d lines!\n", msgs);
@@ -354,4 +398,3 @@ static tcflag_t parse_baudrate(int requested)
 
     return baudrate;
 }
-

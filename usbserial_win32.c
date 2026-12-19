@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <fcntl.h>
 #include <io.h>
+#include <errno.h>
 #include "usbserial_win32.h"
 #include "usbserial.h"
 
@@ -50,6 +51,7 @@ static void win32_serial_port_close(struct serial_opt *serial)
 static int win32_serial_port_open(struct serial_opt *serial)
 {
     static DCB dcb = {0};
+    dcb.DCBlength = sizeof(dcb);
     HANDLE hComm = CreateFile(
         serial->name,
         GENERIC_WRITE | GENERIC_READ,
@@ -62,6 +64,7 @@ static int win32_serial_port_open(struct serial_opt *serial)
 
     if (hComm == INVALID_HANDLE_VALUE) {
         printf("CreateFile() failed with error %d\n",  GetLastError());
+        serial->handler = -1; errno = EIO; return -1;
     }
      
     if (GetCommState(hComm, &dcb))
@@ -69,16 +72,26 @@ static int win32_serial_port_open(struct serial_opt *serial)
         dcb.BaudRate = serial->baud;
         dcb.ByteSize = 8; 
         dcb.Parity = NOPARITY; 
-        dcb.StopBits = ONESTOPBIT; 
+        dcb.StopBits = ONESTOPBIT;
+        if (serial->dtr != -1) {
+            dcb.fOutxDsrFlow = FALSE;
+            dcb.fDtrControl = serial->dtr ? DTR_CONTROL_ENABLE : DTR_CONTROL_DISABLE;
+        }
+        if (serial->rts != -1) {
+            dcb.fOutxCtsFlow = FALSE;
+            dcb.fRtsControl = serial->rts ? RTS_CONTROL_ENABLE : RTS_CONTROL_DISABLE;
+        }
     } 
     else {
         printf("Failed to get the comm state - Error: %d\n", GetLastError());
         CloseHandle(hComm);
+        serial->handler = -1; errno = EIO; return -1;
     }
 
     if ( !SetCommState( hComm, &dcb ) ) {
-        printf("Failed to set the comm state - Error: %d", GetLastError()); 
+        printf("Failed to set the comm state - Error: %d", GetLastError());
         CloseHandle(hComm);
+        serial->handler = -1; errno = EIO; return -1;
     }
 
     serial->handler = _open_osfhandle((intptr_t)hComm, O_TEXT);
